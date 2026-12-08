@@ -39,4 +39,4 @@ Todos os dados são **fictícios**. Cadastre pela própria interface para valida
 
 ## Imagens
 
-Use qualquer imagem de teste (JPG ou PNG) como radiografia ou ultrassom. Não use imagens de pacientes reais.
+Use imagens ilustrativas de domínio público (JPG ou PNG) como radiografia ou ultrassom. Não utilize exames reais de animais atendidos, pois são dados sensíveis dos tutores.
