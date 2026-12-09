@@ -23,6 +23,30 @@ Substitui o controle manual em Excel pelo núcleo do atendimento: **cadastros, a
 | `Agenda` / `AgendamentoDetalhe` | Agendamentos ativos; novo/editar com duração em minutos |
 | `Prontuario` | Nova consulta, histórico, anexo e galeria de exames de imagem |
 
+## Capturas de tela
+
+| | |
+|---|---|
+| **Home: painel com indicadores**<br>![Home](docs/prints/01-home.png) | **Tutores: lista com busca e ações**<br>![Tutores](docs/prints/02-tutores.png) |
+| **Regra de integridade: tutor com pacientes ativos não pode ser inativado**<br>![Bloqueio de inativação](docs/prints/03-bloqueio-tutor.png) | **Pacientes (perfil Admin): editar, prontuário e inativar**<br>![Pacientes Admin](docs/prints/04-pacientes-admin.png) |
+| **Pacientes (perfil Recepção): sem acesso ao prontuário**<br>![Pacientes Recepção](docs/prints/05-pacientes-recepcao.png) | **Prontuário: histórico e radiografia anexada**<br>![Prontuário](docs/prints/06-prontuario.png) |
+| **Prontuário: consulta registrada**<br>![Consulta registrada](docs/prints/06b-consulta-registrada.png) | **Agenda: agendamentos ativos**<br>![Agenda](docs/prints/07-agenda.png) |
+| **Conflito de agenda: mesmo veterinário no mesmo horário é recusado**<br>![Conflito](docs/prints/08-conflito-agenda.png) | **Acesso negado: tela fora do perfil do usuário**<br>![Acesso negado](docs/prints/09-acesso-negado.png) |
+| **Aplicações no Service Studio (camadas)**<br>![Service Studio](docs/prints/10-service-studio.png) | |
+
+## Regras de negócio implementadas
+
+| Regra | Onde fica |
+|---|---|
+| Agendamento recusado se o mesmo veterinário já tem outro agendamento não cancelado sobreposto | `Agenda_BL.Agendamento_Salvar` |
+| Agendamentos cancelados liberam o horário | Filtro `StatusId <> Cancelado` na checagem de conflito |
+| Tutor com pacientes ativos não pode ser inativado | `Pacientes_BL.Tutor_Inativar` |
+| CPF único por tutor (ignorando o próprio registro na edição) | `Pacientes_BL.Tutor_Salvar` |
+| Inativação lógica (`Ativo = False`) de tutores e pacientes, preservando o histórico | `Pacientes_BL` |
+| Inativar e cancelar exigem perfil Admin ou Recepcionista | `CheckAdminRole()` / `CheckRecepcionistaRole()` no BL |
+| Fim do agendamento calculado a partir da duração (`AddMinutes`) e duração recalculada na edição (`DiffMinutes`) | `AgendamentoDetalhe` |
+| Imagem anexada sempre vinculada a uma consulta registrada | `Prontuario_BL.Anexo_Salvar` |
+
 ## Arquitetura
 
 Segue o **Architecture Canvas** do OutSystems: dependências apenas **para baixo**, sem referências circulares.
@@ -75,7 +99,10 @@ flowchart TB
 
 - **Lógica de negócio separada da interface.** Toda regra e validação de negócio fica em módulos `_BL` (server actions Public). A web só orquestra telas e consome essas ações.
 - **Retorno padronizado.** As ações BL devolvem a estrutura `Resultado` (`Sucesso`, `Mensagem`, `Id`). A tela decide o feedback (mensagem de sucesso ou erro) a partir dela.
-- **Controle de acesso em duas camadas.** Cada tela restringe as roles (Anonymous e Registered desmarcados). Além disso, cada ação BL valida `CheckAdminRole() or CheckRecepcionistaRole() or CheckVeterinarioRole()`, então a regra vale mesmo se uma tela for exposta por engano.
+- **Controle de acesso em três níveis.**
+  1. **Tela:** cada tela restringe as roles (Anonymous e Registered desmarcados). Acesso fora do perfil cai na tela de acesso negado.
+  2. **Interface:** botões de ação (prontuário, inativar, cancelar) e o item de menu Tutores são ocultados conforme o perfil. Como as funções `Check<Role>Role()` não estão disponíveis em expressões do lado do cliente no Reactive, uma Data Action server-side (`GetPermissoes`) devolve flags booleanas para o `Visible` dos widgets.
+  3. **Lógica:** as ações BL validam a role antes de gravar, então a regra vale mesmo se a ação for chamada fora da tela.
 - **Exclusão lógica.** Tutores e pacientes são inativados (`Ativo = False`) em vez de apagados, preservando o histórico médico. As chaves estrangeiras usam *Delete Rule = Protect*.
 - **Dados de domínio fixos como Static Entities** (Espécie, Sexo).
 - **Unicidade de CPF** validada no BL (consulta com `Tutor.Id <> In_Tutor.Id` para permitir a edição do próprio registro).
@@ -168,11 +195,13 @@ Na edição, o próprio registro é ignorado (`Existente.Id <> Novo.Id`).
 
 ## Perfis e permissões
 
-| Perfil | Tutores e Pacientes | Agenda | Prontuário e imagens |
-|---|---|---|---|
-| `Admin` | Total | Total | Total |
-| `Recepcionista` | Cadastro e edição | Agendar | Sem acesso |
-| `Veterinario` | Acesso | Acesso | Registrar consultas e anexar exames |
+| Perfil | Tutores | Pacientes | Agenda | Prontuário e imagens |
+|---|---|---|---|---|
+| `Admin` | Total | Total | Total | Total |
+| `Recepcionista` | Cadastrar, editar, inativar | Cadastrar, editar, inativar | Agendar, editar, cancelar | Sem acesso |
+| `Veterinario` | Sem acesso (menu oculto) | Consultar e editar (sem inativar) | Consultar e agendar (sem cancelar) | Registrar consultas e anexar exames |
+
+Usuários de teste: `recepcao.teste` (Recepcionista) e `vet.teste` (Veterinario). O administrador usa a role `Admin`.
 
 ## Estrutura do repositório
 
@@ -198,6 +227,19 @@ clinica-veterinaria-outsystems/
 4. Crie um usuário na aplicação **Users** e atribua as roles de `Clinica_Seguranca`.
 5. Acesse `https://<ambiente>/Clinica_Web`.
 
+## Problemas encontrados e como foram resolvidos
+
+| Problema | Causa | Solução |
+|---|---|---|
+| Paciente inativado continuava na lista | Filtro único `busca or ... and Ativo = True`: o `and` tem precedência sobre o `or` | Busca entre parênteses e `Ativo = True` em um filtro separado (filtros de aggregate são combinados com AND) |
+| "Novo agendamento" sobrescrevia um registro existente | Aggregate `GetAgendamentoById` sem filtro devolvia o primeiro registro | Filtro `Agendamento.Id = AgendamentoId` |
+| Dropdown parecia preenchido, mas gravava vazio | Sem Empty Text, o primeiro item aparecia selecionado sem estar na variável | Empty Text "Selecione..." + Mandatory |
+| `CheckAdminRole()` dava "Unknown function" no `Visible` | Funções de role só existem no servidor | Data Action `GetPermissoes` com flags booleanas |
+| Duração errada ao editar agendamento | Duração não era gravada, só início e fim | Recalculada com `DiffMinutes(DataHoraInicio, DataHoraFim)` no OnAfterFetch |
+| Upload sem consulta vinculada | Id da consulta recém-criada não era guardado na tela | Variável `ConsultaIdAtual` preenchida com o `Id` devolvido pelo BL |
+| Consulta podia ser salva em duplicidade | Formulário continuava preenchido após salvar | Campos limpos no Assign após o sucesso |
+| Dependência circular entre módulos de lógica | `Agenda_BL` referenciava `Prontuario_BL` | Removida: módulos BL só dependem de CS e Foundation |
+
 ## Roadmap (fora do MVP)
 
 - Internação e controle de leitos (incluindo leitos do 2º andar)
@@ -208,7 +250,6 @@ clinica-veterinaria-outsystems/
 - Importação do Excel existente
 - Treinamento de estagiários
 - Regra de inativação de tutor com agendamentos futuros
-- Cancelamento de agendamento pela tela (status `Cancelado` já é ignorado na regra de conflito)
 - Edição de consultas, exclusão de anexos e calendário visual da agenda
 - Vincular `Veterinario` ao usuário do sistema (`User`)
 - Validação de dígitos do CPF e máscaras de entrada
